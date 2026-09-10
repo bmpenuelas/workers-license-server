@@ -1,0 +1,23 @@
+# Never deploy or commit these values. Generate unique values for every environment.
+ADMIN_API_TOKEN=change-me-to-a-long-random-value
+LICENSE_KEY_HMAC_SECRET=change-me-to-a-long-random-value
+DEVICE_HASH_HMAC_SECRET=change-me-to-a-different-long-random-value
+# Base64 PKCS#8 DER Ed25519 private key. Generate with: openssl genpkey -algorithm ED25519 | openssl pkcs8 -topk8 -nocrypt -outform DER | base64
+LICENSE_SIGNING_PRIVATE_KEY_PKCS8=
+# Base64 SPKI DER public key corresponding to the private key above. Clients use this key too.
+LICENSE_SIGNING_PUBLIC_KEY_SPKI=
+# Stripe endpoint secret, only needed when Stripe webhooks are enabled.
+STRIPE_WEBHOOK_SECRET=
+# PayPal REST app credentials and the webhook ID (not the client ID).
+PAYPAL_CLIENT_ID=
+PAYPAL_CLIENT_SECRET=
+PAYPAL_WEBHOOK_ID=
+PAYPAL_MODE=sandbox
+# Mollie profile API key and optional Next-gen Webhooks signing secret.
+MOLLIE_API_KEY=
+MOLLIE_WEBHOOK_SECRET=
+# Hex HMAC key from Adyen Customer Area > Developers > Webhooks.
+ADYEN_HMAC_KEY=
+# GoCardless access token and webhook signing secret.
+GOCARDLESS_ACCESS_TOKEN=
+GOCARDLESS_WEBHOOK_SECRET=

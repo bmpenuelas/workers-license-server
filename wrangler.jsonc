@@ -1,0 +1,57 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The top-level configuration is intentionally the development fallback.
+  // All documented commands use one of the explicit named environments below.
+  "name": "workers-license-server-development",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "vars": {
+    "ENVIRONMENT": "development",
+    "PUBLIC_TOKEN_ISSUER": "workers-license-server-development",
+    "PUBLIC_TOKEN_AUDIENCE": "licensed-app",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "workers-license-server-development",
+      "database_id": "e03b0d43-ee04-4bde-bfca-a1ec9da7e508",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "env": {
+    "development": {
+      "name": "workers-license-server-development",
+      "vars": {
+        "ENVIRONMENT": "development",
+        "PUBLIC_TOKEN_ISSUER": "workers-license-server-development",
+        "PUBLIC_TOKEN_AUDIENCE": "licensed-app",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "workers-license-server-development",
+          "database_id": "e03b0d43-ee04-4bde-bfca-a1ec9da7e508",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+    "production": {
+      "name": "workers-license-server-production",
+      "vars": {
+        "ENVIRONMENT": "production",
+        "PUBLIC_TOKEN_ISSUER": "workers-license-server-production",
+        "PUBLIC_TOKEN_AUDIENCE": "licensed-app",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "workers-license-server-production",
+          "database_id": "replace-with-production-d1-id",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+  },
+}
