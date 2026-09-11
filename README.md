@@ -4,6 +4,8 @@
 
 💳 Supports lifetime licenses as well as subscriptions, device limits, refunds… and includes an admin web UI 🎛️ plus integrations with Stripe, PayPal and other popular payment processors 🔌
 
+📱 Includes tested, copy-paste-ready [Android, iOS, and Capacitor integration examples](examples/README.md) so developers can add license-server support to their apps quickly and safely.
+
 ## Included
 
 - 📦 Products, plans, entitlements, customers, licenses, activations, transactions, and audit records in D1.
@@ -328,7 +330,7 @@ For every provider: (1) create a test account/application, (2) add only that pro
 
 Public endpoints are `POST /api/v1/licenses/activate`, `POST /api/v1/licenses/validate`, `POST /api/v1/licenses/deactivate`, `POST /webhooks/:provider`, and `GET /health`. Admin API endpoints are under `/admin/api/*` and require `Authorization: Bearer ADMIN_API_TOKEN`.
 
-Clients must verify Ed25519 signatures before trusting token claims, validate issuer/audience/product/device/expiry, and honor `offlineValidUntil`. Store license keys and activation tokens in platform secure storage. Detailed examples are in [client integration](docs/CLIENT-INTEGRATION.md).
+Clients must verify Ed25519 signatures before trusting token claims, validate issuer/audience/product/device/expiry, and honor `offlineValidUntil`. Store activation tokens (not entered license keys) in platform secure storage. Detailed rules are in [client integration](docs/CLIENT-INTEGRATION.md); copyable, tested [Android, iOS, and Capacitor clients](examples/README.md) are included.
 
 ## Operations, free tier, and safety
 

@@ -1,0 +1,9 @@
+{
+  "name": "@example/workers-license-capacitor-client",
+  "private": true,
+  "type": "module",
+  "description": "Copyable Capacitor client for workers-license-server",
+  "peerDependencies": {
+    "@capacitor/core": ">=6"
+  }
+}

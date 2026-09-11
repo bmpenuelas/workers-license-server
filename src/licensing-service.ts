@@ -71,7 +71,7 @@ export async function activate(
   }
   await audit(env, "license_activated", "client", {}, license.id, activation.id);
   const signed = await issue(env, license, activation.id, input.deviceId);
-  return { activationId: activation.id, status: "active", expiresAt: license.expires_at, entitlements: signed.payload.entitlements, token: signed.token };
+  return { activationId: activation.id, status: "active", expiresAt: license.expires_at, entitlements: signed.payload.entitlements, token: signed.token, revalidateAfterDays: license.revalidation_days };
 }
 
 export async function validate(env: Env, request: Request, input: { activationToken: string; deviceId: string }) {

@@ -9,7 +9,7 @@ Keep the key only if you need a future activation; the signed token is the norma
 ## Each launch and offline behavior
 
 1. Parse the three token segments and verify the Ed25519 signature using the shipped SPKI public key.
-2. Check `version`, expected issuer/audience, product ID, the stored device ID, and that now is before both non-null `expiresAt` and `offlineValidUntil`.
+2. Check `version`, expected issuer/audience, product ID, the stored device ID, `expiresAt` when it is present, and `offlineValidUntil`.
 3. Enable exactly the signed `entitlements`; never accept local user-edited entitlement settings.
 4. Revalidate online no later than the response's `revalidateAfterDays`, replacing the local token with the returned one.
 
@@ -29,3 +29,7 @@ The token is JWS compact serialization with a JSON header `{ "alg":"EdDSA", "typ
 ## Deactivation and replacement
 
 The normal deactivate call requires the signed activation token and matching device ID, so an attacker cannot deactivate a predictable activation ID. On a new machine, activate with the existing key; if at the activation limit, let the user deactivate an old installation or request support. License replacement is an admin operation: replace secure storage only after a successful fresh activation.
+
+## Copyable mobile clients
+
+Working, tested integration examples are included for [Android](../examples/android-license-client), [iOS](../examples/ios-license-client), and [Capacitor](../examples/capacitor-license-client). They use platform secure storage, do not persist the entered license key, and deliberately accept only the SPKI **public** key in client configuration. See the [examples overview](../examples/README.md) for the explicit secret boundary and test commands.

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Prevent encrypted tokens and device IDs being copied by Android Auto Backup. -->
+    <application android:allowBackup="false" />
+</manifest>
