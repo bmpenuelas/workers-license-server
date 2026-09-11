@@ -20,6 +20,35 @@ describe("public licensing API", () => {
   beforeAll(async () => { await applyD1Migrations(env.DB, env.TEST_MIGRATIONS); });
   beforeEach(async () => { await env.DB.exec("DELETE FROM audit_events; DELETE FROM plan_entitlements; DELETE FROM activations; DELETE FROM licenses; DELETE FROM transactions; DELETE FROM entitlements; DELETE FROM plans; DELETE FROM customers; DELETE FROM products; DELETE FROM rate_limits;"); });
   it("generates friendly keys and activates once, idempotently", async () => { const key=generateLicenseKey();expect(key).toMatch(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/); const f=await createFixture(1); const body={licenseKey:f.key,product:f.product,deviceId:"device-12345678"}; const one=await request("/api/v1/licenses/activate",body);expect(one.status).toBe(200);const first=await one.json<{activationId:string;token:string;entitlements:string[];revalidateAfterDays:number}>();expect(first.entitlements).toEqual(["export_pdf"]);expect(first.revalidateAfterDays).toBe(14);const two=await request("/api/v1/licenses/activate",body);expect((await two.json<{activationId:string}>()).activationId).toBe(first.activationId); });
+  it("keeps wildcard CORS for native and arbitrary browser origins", async () => {
+    const native = await worker.fetch(new Request("https://example.test/api/v1/licenses/activate", { method: "OPTIONS", headers: { "Access-Control-Request-Method": "POST" } }), env);
+    const browser = await worker.fetch(new Request("https://example.test/api/v1/licenses/activate", { method: "OPTIONS", headers: { Origin: "https://untrusted.example", "Access-Control-Request-Method": "POST" } }), env);
+    expect(native.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(browser.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+  it("rejects oversized licensing bodies before they can consume a rate-limit attempt", async () => {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/licenses/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ padding: "a".repeat(16 * 1024) }) }), env);
+    const limits = await env.DB.prepare("SELECT COUNT(*) AS count FROM rate_limits").first<{ count: number }>();
+    expect(response.status).toBe(413);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect((await response.json<{ error: { code: string } }>()).error.code).toBe("PAYLOAD_TOO_LARGE");
+    expect(limits?.count).toBe(0);
+  });
+  it("retains the D1 rate limit for activation attempts", async () => {
+    const f = await createFixture(); const body = { licenseKey: f.key, product: f.product, deviceId: "device-12345678" };
+    for (let attempt = 0; attempt < 20; attempt += 1) expect((await request("/api/v1/licenses/activate", body)).status).toBe(200);
+    const limited = await request("/api/v1/licenses/activate", body);
+    expect(limited.status).toBe(429);
+    expect((await limited.json<{ error: { code: string } }>()).error.code).toBe("RATE_LIMITED");
+  });
+  it("retains the D1 rate limit for validation attempts", async () => {
+    const f = await createFixture(); const activation = await request("/api/v1/licenses/activate", { licenseKey: f.key, product: f.product, deviceId: "device-12345678" });
+    const body = { activationToken: (await activation.json<{ token: string }>()).token, deviceId: "device-12345678" };
+    for (let attempt = 0; attempt < 20; attempt += 1) expect((await request("/api/v1/licenses/validate", body)).status).toBe(200);
+    const limited = await request("/api/v1/licenses/validate", body);
+    expect(limited.status).toBe(429);
+    expect((await limited.json<{ error: { code: string } }>()).error.code).toBe("RATE_LIMITED");
+  });
   it("enforces device limits, supports deactivation and reactivation", async () => { const f=await createFixture(1);const a={licenseKey:f.key,product:f.product,deviceId:"device-12345678"};const r=await request("/api/v1/licenses/activate",a);const token=(await r.json<{token:string}>()).token;const denied=await request("/api/v1/licenses/activate",{...a,deviceId:"device-abcdefgh"});expect(denied.status).toBe(409);expect((await denied.json<{error:{code:string}}>()).error.code).toBe("ACTIVATION_LIMIT_REACHED");expect((await request("/api/v1/licenses/deactivate",{activationToken:token,deviceId:a.deviceId})).status).toBe(200);expect((await request("/api/v1/licenses/activate",{...a,deviceId:"device-abcdefgh"})).status).toBe(200); });
   it.each([["revoked","LICENSE_REVOKED"],["suspended","LICENSE_SUSPENDED"]] as const)("rejects %s licenses",async(status,code)=>{const f=await createFixture(1,status);const r=await request("/api/v1/licenses/activate",{licenseKey:f.key,product:f.product,deviceId:"device-12345678"});expect((await r.json<{error:{code:string}}>()).error.code).toBe(code);});
   it("rejects expired licenses and product mismatches",async()=>{const f=await createFixture(1,"active","2020-01-01T00:00:00.000Z");expect((await request("/api/v1/licenses/activate",{licenseKey:f.key,product:f.product,deviceId:"device-12345678"})).status).toBe(403);const r=await request("/api/v1/licenses/activate",{licenseKey:f.key,product:"other-product",deviceId:"device-12345678"});expect((await r.json<{error:{code:string}}>()).error.code).toBe("PRODUCT_MISMATCH");});

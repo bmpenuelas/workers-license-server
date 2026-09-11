@@ -1,10 +1,12 @@
 # workers-license-server 🔐
 
-✨ A completely Free and Open Source licensing API for your desktop and mobile apps — runs entirely on the free Cloudflare Workers tier ☁️
+✨ A completely Free and Open Source licensing API for your desktop and mobile apps that can run entirely on the free Cloudflare Workers tier ☁️
+
+<br/>
 
 💳 Supports lifetime licenses as well as subscriptions, device limits, refunds… and includes an admin web UI 🎛️ plus integrations with Stripe, PayPal and other popular payment processors 🔌
 
-📱 Includes tested, copy-paste-ready [Android, iOS, and Capacitor integration examples](examples/README.md) so developers can add license-server support to their apps quickly and safely.
+📱 Includes tested, copy-paste-ready [Android, iOS, and Capacitor integration examples](examples/README.md) for your app.
 
 ## Included
 
@@ -15,8 +17,6 @@
 - 🔀 Fully separate development and production Worker/D1/secrets configurations that coexist on one machine.
 
 ---
-
-See [client integration](docs/CLIENT-INTEGRATION.md) for the app-side activation and offline-token contract.
 
 ## License periods, offline grace, and device limits
 
@@ -30,6 +30,10 @@ Each license is created from a **plan**. Create/edit plans in `/admin` and set t
 | **Activation limit**   | Positive whole number, or empty (`null`) | Maximum concurrently active device activations. Leave empty for unlimited devices. A deactivated device frees a slot; a revoked device does not.                                                                                                              |
 | **Entitlements**       | Zero or more codes                       | Features signed into every activation/revalidation token for this plan, such as `export_pdf` or `advanced_tools`.                                                                                                                                             |
 
+See [client integration](docs/CLIENT-INTEGRATION.md) for the app-side activation and offline-token contract.
+
+<br/>
+
 ### Example configurations
 
 | Product model         | Duration    | Offline grace | Revalidate | Activation limit | Result                                                                        |
@@ -40,6 +44,8 @@ Each license is created from a **plan**. Create/edit plans in `/admin` and set t
 | Always-online service | 30 or empty | 0             | 0          | As needed        | Client must validate online before allowing use.                              |
 
 **Important:** `revalidateAfterDays` refreshes an activation token; it is not billing renewal. The app must verify each token's Ed25519 signature locally, then enforce both `offlineValidUntil` and non-null `expiresAt`. Subscription-payment handling needs an explicit renewal policy in your storefront/fulfillment layer: decide whether a successful recurring payment extends an existing entitlement or issues a new dated license, and test that policy before launch.
+
+<br/>
 
 ## Environment model
 
@@ -56,6 +62,8 @@ Each license is created from a **plan**. Create/edit plans in `/admin` and set t
 Both private files are ignored by Git and are generated with different admin tokens, HMAC secrets, and Ed25519 key pairs. **Never copy values between them.** Wrangler treats `.dev.vars.<environment>` as a complete file rather than an overlay, so every core secret belongs in each matching file. `.dev.vars.production` is only a private provisioning/recovery source (and optional local smoke-test file); deployed production secrets must still be set with Wrangler.
 
 `wrangler.jsonc` has both named environments. Keep their worker names, D1 names, and database IDs distinct.
+
+<br/>
 
 ## Commands
 
@@ -75,6 +83,8 @@ Both private files are ignored by Git and are generated with different admin tok
 | Activate/revalidate/deactivate as a client       | `npm run dev:client:*`          | `npm run prod:client:*`                                     |
 
 Provider groups use the same form: `npm run dev:secrets:stripe`, `npm run prod:secrets:paypal`, and so on. Secure-prompt scripts are safest: Wrangler asks for each value but does not print it. `push` scripts read only the named local file and do not print the values.
+
+<br/>
 
 ## Step-by-step development setup
 
@@ -192,6 +202,8 @@ npm run dev:client:deactivate
 
 `revalidate` is token refresh, not subscription billing renewal. Apps verify the current token locally at launch, then call revalidation no later than `revalidateAfterDays`. A paid-license key must be delivered by your storefront/email/customer portal; this Worker deliberately persists only its keyed hash, so an administrator cannot recover a lost purchase key from D1.
 
+<br/>
+
 ## Production setup
 
 Complete development first. Production must use a new database, new private file, new Ed25519 pair, new HMAC/admin secrets, and live provider credentials.
@@ -245,11 +257,23 @@ npm run prod:deploy:check
 npm run prod:deploy
 ```
 
-In Cloudflare Dashboard, manually attach a custom HTTPS domain. In Cloudflare Zero Trust, create an Access application for `https://YOUR-DOMAIN/admin*`, choose an identity policy, and verify anonymous requests fail. Access is a defence-in-depth gate; retain the bearer `ADMIN_API_TOKEN` check. Record `/health`, `/admin`, and every webhook URL in your operations runbook.
+Host your separate frontend at `https://yourdomain.com`, then manually attach `admin.yourdomain.com` as this Worker's custom HTTPS domain. The Worker serves the admin UI at `https://admin.yourdomain.com/admin` and the public licensing API at `https://admin.yourdomain.com/api/v1/licenses/*`.
+
+In Cloudflare Zero Trust, create an Access application for `https://admin.yourdomain.com/admin*`, choose an identity policy limited to your administrators, and verify anonymous requests fail. Access is a defence-in-depth gate; retain the bearer `ADMIN_API_TOKEN` check. Record `/health`, `/admin`, and every webhook URL in your operations runbook.
+
+### Free-tier edge protection
+
+Before opening the custom domain to clients, configure the following in Cloudflare Dashboard for the zone:
+
+1. Enable the [Cloudflare Free Managed Ruleset](https://developers.cloudflare.com/waf/managed-rules/).
+2. Create the one available Free [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) with this expression: `starts_with(http.request.uri.path, "/api/v1/licenses/")`. Count by IP, allow at most **10 requests per 10 seconds**, then block that IP for **10 seconds**. This applies before the Worker and reduces D1/Worker work from repeated requests.
+3. If the Worker route configuration exposes a fail-mode setting, select **fail closed** so a Free-plan daily-limit event cannot bypass licensing enforcement.
+
+The Worker deliberately keeps its own D1-backed limit of 20 activation or validation attempts per IP and action per minute as a second layer. The public API also returns `Access-Control-Allow-Origin: *` for browser and hybrid-client compatibility; CORS is not authentication or abuse protection. The request body for `/api/v1/licenses/*` is limited to 16 KiB before JSON parsing. Provider webhooks are exempt from that body limit because payment providers control their payload shape and size.
 
 ### 5. Build catalog, map live prices, and verify purchases
 
-1. Through Access, create production products/plans at `https://YOUR-DOMAIN/admin` and copy the UUIDs.
+1. Through Access, create production products/plans at `https://admin.yourdomain.com/admin` and copy the UUIDs.
 2. Create matching live provider products/prices/subscriptions.
 3. Map each provider price to its plan:
 
@@ -257,7 +281,7 @@ In Cloudflare Dashboard, manually attach a custom HTTPS domain. In Cloudflare Ze
 npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_live_123 --plan-ref=price_live_123 --product-id=PRODUCT_UUID --plan-id=PLAN_UUID
 ```
 
-4. Configure the exact webhook address `https://YOUR-DOMAIN/webhooks/PROVIDER` at the provider.
+4. Configure the exact webhook address `https://admin.yourdomain.com/webhooks/PROVIDER` at the provider.
 5. Make one provider-approved live test purchase. Confirm a transaction and license in `/admin`, activate it in a real client, then test webhook retry/replay. Do not cut over before this succeeds.
 
 ### 6. Stripe live configuration and purchase check
@@ -307,6 +331,8 @@ npm run prod:client:deactivate -- --url=https://YOUR-DOMAIN
 
 The server returns a replacement token at each revalidation. A production client must save that replacement atomically in platform secure storage, while retaining the previous good token if the network request fails. Verify signatures offline at startup, and perform online revalidation on the server-provided schedule. Do not use `dev:client:issue-activate` in production: it is intentionally blocked.
 
+<br/>
+
 ## Payment-provider setup
 
 The Worker verifies events before fulfilling a mapped purchase and records provider event IDs to avoid duplicate issuance. It does **not** host checkout: your storefront/client creates payment sessions using the payment provider's normal APIs. Fees, availability, taxes, payouts, and chargebacks are provider/commercial decisions; verify current terms directly.
@@ -326,11 +352,15 @@ This repository intentionally stores only a keyed hash of a license key, so a le
 
 For every provider: (1) create a test account/application, (2) add only that provider's dashboard-issued fields to the matching named file, (3) run the matching `dev:secrets:PROVIDER` command, (4) map a test price, (5) trigger a test event, and (6) inspect transactions/licenses. Use production commands and live credentials only after the sandbox flow passes. Official webhook references: [Stripe](https://docs.stripe.com/webhooks), [PayPal](https://developer.paypal.com/api/webhooks/v1/verify-webhook-signature-post/), [Mollie](https://docs.mollie.com/reference/webhooks), [Adyen](https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures), [GoCardless](https://developer.gocardless.com/getting-started/webhooks/).
 
+<br/>
+
 ## Public API and client rules
 
 Public endpoints are `POST /api/v1/licenses/activate`, `POST /api/v1/licenses/validate`, `POST /api/v1/licenses/deactivate`, `POST /webhooks/:provider`, and `GET /health`. Admin API endpoints are under `/admin/api/*` and require `Authorization: Bearer ADMIN_API_TOKEN`.
 
 Clients must verify Ed25519 signatures before trusting token claims, validate issuer/audience/product/device/expiry, and honor `offlineValidUntil`. Store activation tokens (not entered license keys) in platform secure storage. Detailed rules are in [client integration](docs/CLIENT-INTEGRATION.md); copyable, tested [Android, iOS, and Capacitor clients](examples/README.md) are included.
+
+<br/>
 
 ## Operations, free tier, and safety
 

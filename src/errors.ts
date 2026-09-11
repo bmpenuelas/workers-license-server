@@ -2,6 +2,7 @@ import type { Context } from "hono";
 
 export type ErrorCode =
   | "INVALID_REQUEST"
+  | "PAYLOAD_TOO_LARGE"
   | "LICENSE_NOT_FOUND"
   | "LICENSE_EXPIRED"
   | "LICENSE_REVOKED"

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { admin } from "./admin";
 import { adminHtml } from "./admin-ui";
@@ -10,6 +11,17 @@ import type { Env } from "./types";
 
 const app = new Hono<{ Bindings: Env }>();
 app.use("/api/*", cors({ origin: "*", allowMethods: ["POST"], allowHeaders: ["Content-Type"], maxAge: 86400 }));
+// Licensing requests are small JSON documents. Limit them before parsing so a
+// public endpoint cannot be used to make the Worker buffer large request bodies.
+// Provider webhooks intentionally do not use this middleware because their
+// payload sizes are controlled by their respective providers.
+app.use(
+  "/api/v1/licenses/*",
+  bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) => c.json({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 16 KiB limit." } }, 413),
+  }),
+);
 app.onError((error, c) => errorResponse(c, error));
 const activation = z.object({ licenseKey: z.string().min(16).max(128), product: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/), deviceId: z.string().min(8).max(256), deviceName: z.string().max(120).optional(), platform: z.string().max(64).optional(), appVersion: z.string().max(64).optional() });
 const tokenRequest = z.object({ activationToken: z.string().min(40).max(10_000), deviceId: z.string().min(8).max(256) });
