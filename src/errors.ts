@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export type ErrorCode =
   | "INVALID_REQUEST"
@@ -22,6 +23,7 @@ export class ApiError extends Error {
     public readonly code: ErrorCode,
     public readonly status = 400,
     message?: string,
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message ?? code);
   }
@@ -29,8 +31,11 @@ export class ApiError extends Error {
 
 export function errorResponse(c: Context, error: unknown) {
   if (error instanceof ApiError) {
-    return new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), { status: error.status, headers: { "Content-Type": "application/json" } });
+    if (error.code === "RATE_LIMITED") c.header("Retry-After", String(error.retryAfterSeconds ?? 60));
+    return c.json({ error: { code: error.code, message: error.message } }, error.status as ContentfulStatusCode);
   }
-  console.error(JSON.stringify({ event: "unhandled_error", message: String(error) }));
+  if (error instanceof SyntaxError) return c.json({ error: { code: "INVALID_REQUEST", message: "Malformed JSON." } }, 400);
+  // Database/JSON exceptions can include private input. Do not log raw errors.
+  console.error(JSON.stringify({ event: "unhandled_error" }));
   return c.json({ error: { code: "INVALID_REQUEST", message: "Request could not be processed." } }, 500);
 }

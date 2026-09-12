@@ -1,10 +1,10 @@
 # iOS license client
 
-This is a dependency-free Swift Package for iOS 13+. Add the package directory to Xcode or copy `Sources/WorkersLicenseClient` into your app. It uses CryptoKit to verify Ed25519 signatures and Keychain (`AfterFirstUnlockThisDeviceOnly`) for the token and random per-install ID.
+This is a dependency-free Swift Package for iOS 15+. Add the package directory to Xcode or copy `Sources/WorkersLicenseClient` into your app. It uses CryptoKit to verify Ed25519 signatures and Keychain (`AfterFirstUnlockThisDeviceOnly`) for the token and random per-install ID.
 
 ```swift
 let client = LicenseClient(configuration: try LicenseConfiguration(
-  serverURL: URL(string: "https://licenses.example.com")!, product: "my-app",
+  serverURL: URL(string: "https://licenses.example.com")!, product: "my-app", productId: "<product UUID from the admin catalog>",
   issuer: "https://licenses.example.com", audience: "my-app-clients",
   publicKeySPKIBase64: "<LICENSE_SIGNING_PUBLIC_KEY_SPKI only>"))
 let result = try await client.activate(licenseKey: enteredKey, appVersion: "1.2.0")

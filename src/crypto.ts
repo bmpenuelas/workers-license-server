@@ -1,4 +1,5 @@
 import { ApiError } from "./errors";
+import { z } from "zod";
 import type { ActivationTokenPayload, Env } from "./types";
 
 const encoder = new TextEncoder();
@@ -28,7 +29,7 @@ export function normalizeLicenseKey(key: string): string {
 
 export function generateLicenseKey(): string {
   // 80 bits from the Crockford Base32 alphabet; I/L/O/U excluded for entry clarity.
-  const alphabet = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   let result = "";
   for (let index = 0; index < 16; index += 1) result += alphabet[bytes[index]! % alphabet.length];
@@ -60,11 +61,12 @@ export function decodeActivationToken(token: string): ActivationTokenPayload {
 }
 
 export async function verifyActivationToken(env: Env, token: string): Promise<ActivationTokenPayload> {
+  if (token.length > 10_000 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw new ApiError("INVALID_ACTIVATION_TOKEN", 401);
   const parts = token.split(".");
-  const payload = decodeActivationToken(token);
-  let header: { alg?: string; typ?: string };
-  try { header = JSON.parse(decoder.decode(fromBase64Url(parts[0] ?? ""))) as { alg?: string; typ?: string }; } catch { throw new ApiError("INVALID_ACTIVATION_TOKEN", 401); }
-  if (parts.length !== 3 || header.alg !== "EdDSA" || header.typ !== "JWT" || payload.iss !== env.PUBLIC_TOKEN_ISSUER || payload.aud !== env.PUBLIC_TOKEN_AUDIENCE) {
+  const parsed = z.object({ version: z.literal(1), iss: z.string(), aud: z.string(), licenseId: z.string().uuid(), productId: z.string().uuid(), planId: z.string().uuid(), activationId: z.string().uuid(), activationVersion: z.number().int().positive().optional(), deviceId: z.string().min(8).max(256), issuedAt: z.iso.datetime(), expiresAt: z.iso.datetime().nullable(), offlineValidUntil: z.iso.datetime(), entitlements: z.array(z.string()).max(32) }).safeParse(decodeActivationToken(token));
+  let header: { alg?: string; typ?: string; kid?: string } | null;
+  try { header = JSON.parse(decoder.decode(fromBase64Url(parts[0] ?? ""))) as typeof header; } catch { throw new ApiError("INVALID_ACTIVATION_TOKEN", 401); }
+  if (!parsed.success || header?.alg !== "EdDSA" || header?.typ !== "JWT" || header?.kid !== "default" || parsed.data.iss !== env.PUBLIC_TOKEN_ISSUER || parsed.data.aud !== env.PUBLIC_TOKEN_AUDIENCE) {
     throw new ApiError("INVALID_ACTIVATION_TOKEN", 401);
   }
   if (!env.LICENSE_SIGNING_PUBLIC_KEY_SPKI) throw new Error("LICENSE_SIGNING_PUBLIC_KEY_SPKI is required");
@@ -73,7 +75,9 @@ export async function verifyActivationToken(env: Env, token: string): Promise<Ac
     const key = await crypto.subtle.importKey("spki", arrayBuffer(publicDer), { name: "Ed25519" }, false, ["verify"]);
     const ok = await crypto.subtle.verify("Ed25519", key, arrayBuffer(fromBase64Url(parts[2]!)), encoder.encode(`${parts[0]!}.${parts[1]!}`));
     if (!ok) throw new ApiError("INVALID_ACTIVATION_TOKEN", 401);
-    return payload;
+    // Offline expiry is intentionally not a refresh-token expiry. D1 checks the
+    // current license, device state and activation generation on every use.
+    return parsed.data;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError("INVALID_ACTIVATION_TOKEN", 401);

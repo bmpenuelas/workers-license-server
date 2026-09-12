@@ -28,7 +28,11 @@ const values = Object.fromEntries(
 );
 const url = args.url ?? (environment === "development" ? "http://localhost:8787" : "");
 if (!url) throw new Error("Production requires --url=https://YOUR-DOMAIN.");
+const target = new URL(url);
+if (target.username || target.password || (target.protocol !== "https:" && !(environment === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)))) throw new Error("Use HTTPS (HTTP is permitted only for loopback development).");
 const response = await fetch(new URL("/admin/api/transactions", url), {
+  redirect: "error",
+  signal: AbortSignal.timeout(15_000),
   headers: { Authorization: `Bearer ${values.ADMIN_API_TOKEN}` },
 });
 const result = await response.json();

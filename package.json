@@ -92,5 +92,10 @@
     "typescript-eslint": "^8.42.0",
     "vitest": "^4.1.0",
     "wrangler": "^4.129.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "sharp": "0.35.4"
+    }
   }
 }

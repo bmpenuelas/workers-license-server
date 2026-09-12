@@ -53,5 +53,63 @@ describe("public licensing API", () => {
   it.each([["revoked","LICENSE_REVOKED"],["suspended","LICENSE_SUSPENDED"]] as const)("rejects %s licenses",async(status,code)=>{const f=await createFixture(1,status);const r=await request("/api/v1/licenses/activate",{licenseKey:f.key,product:f.product,deviceId:"device-12345678"});expect((await r.json<{error:{code:string}}>()).error.code).toBe(code);});
   it("rejects expired licenses and product mismatches",async()=>{const f=await createFixture(1,"active","2020-01-01T00:00:00.000Z");expect((await request("/api/v1/licenses/activate",{licenseKey:f.key,product:f.product,deviceId:"device-12345678"})).status).toBe(403);const r=await request("/api/v1/licenses/activate",{licenseKey:f.key,product:"other-product",deviceId:"device-12345678"});expect((await r.json<{error:{code:string}}>()).error.code).toBe("PRODUCT_MISMATCH");});
   it("verifies signed tokens and detects tampering",async()=>{const f=await createFixture();const r=await request("/api/v1/licenses/activate",{licenseKey:f.key,product:f.product,deviceId:"device-12345678"});const token=(await r.json<{token:string}>()).token;await expect(verifyActivationToken(env,token)).resolves.toMatchObject({licenseId:f.license});const parts=token.split(".");const signature=parts[2]!;parts[2]=(signature.startsWith("a")?"b":"a")+signature.slice(1);const tampered=parts.join(".");await expect(verifyActivationToken(env,tampered)).rejects.toMatchObject({code:"INVALID_ACTIVATION_TOKEN"});expect((await request("/api/v1/licenses/validate",{activationToken:tampered,deviceId:"device-12345678"})).status).toBe(401);});
+  it("cannot reactivate a previous device when another has taken the last slot", async () => {
+    const f = await createFixture(1); const a = { licenseKey: f.key, product: f.product, deviceId: "device-12345678" };
+    const first = await (await request("/api/v1/licenses/activate", a)).json<{ token: string }>();
+    await request("/api/v1/licenses/deactivate", { activationToken: first.token, deviceId: a.deviceId });
+    expect((await request("/api/v1/licenses/activate", { ...a, deviceId: "device-abcdefgh" })).status).toBe(200);
+    expect((await request("/api/v1/licenses/activate", a)).status).toBe(409);
+  });
+  it("invalidates pre-deactivation tokens after the same device reactivates", async () => {
+    const f = await createFixture(); const a = { licenseKey: f.key, product: f.product, deviceId: "device-12345678" };
+    const first = await (await request("/api/v1/licenses/activate", a)).json<{ token: string }>();
+    const old = { activationToken: first.token, deviceId: a.deviceId };
+    await request("/api/v1/licenses/deactivate", old);
+    const next = await (await request("/api/v1/licenses/activate", a)).json<{ token: string }>();
+    expect((await request("/api/v1/licenses/validate", old)).status).toBe(403);
+    expect((await request("/api/v1/licenses/deactivate", old)).status).toBe(404);
+    expect((await request("/api/v1/licenses/validate", { ...old, activationToken: next.token })).status).toBe(200);
+  });
+  it("atomically caps concurrent invalid requests and rate-limits deactivation", async () => {
+    const responses = await Promise.all(Array.from({ length: 30 }, () => request("/api/v1/licenses/deactivate", {})));
+    expect(responses.filter(r => r.status === 400)).toHaveLength(20);
+    expect(responses.filter(r => r.status === 429)).toHaveLength(10);
+    const rows = await env.DB.prepare("SELECT attempts FROM rate_limits").all<{ attempts: number }>();
+    expect(rows.results).toEqual([{ attempts: 20 }]);
+    expect(responses.find(r => r.status === 429)?.headers.get("Retry-After")).toMatch(/^\d+$/);
+  });
+  it("does not create audit records on idempotent activation calls", async () => {
+    const f = await createFixture(); const a = { licenseKey: f.key, product: f.product, deviceId: "device-12345678" };
+    await request("/api/v1/licenses/activate", a); await request("/api/v1/licenses/activate", a);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE type='license_activated'").first()).toEqual({ n: 1 });
+  });
+  it("groups IPv6 privacy addresses and ignores spoofed forwarded addresses", async () => {
+    for (let index = 0; index < 20; index++) {
+      expect((await request("/api/v1/licenses/deactivate", {}, { "CF-Connecting-IP": `2001:db8:1234:5678::${index + 1}`, "X-Forwarded-For": `192.0.2.${index}` })).status).toBe(400);
+    }
+    expect((await request("/api/v1/licenses/deactivate", {}, { "CF-Connecting-IP": "2001:0db8:1234:5678:0000:0000:0000:9999" })).status).toBe(429);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_limits").first()).toEqual({ n: 1 });
+  });
+  it("reuses an expired limiter bucket instead of growing one row per minute", async () => {
+    await request("/api/v1/licenses/deactivate", {});
+    await env.DB.exec("UPDATE rate_limits SET window_started_at=0, attempts=20;");
+    expect((await request("/api/v1/licenses/deactivate", {})).status).toBe(400);
+    expect(await env.DB.prepare("SELECT attempts FROM rate_limits").first()).toEqual({ attempts: 1 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_limits").first()).toEqual({ n: 1 });
+  });
+  it("counts actual streamed bytes even when Content-Length claims a tiny body", async () => {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/licenses/activate", { method: "POST", headers: { "Content-Length": "1" }, body: new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(17 * 1024)); controller.close(); } }) }), env);
+    expect(response.status).toBe(413);
+  });
+  it.each(["/admin/api/products", "/webhooks/stripe"])("bounds unauthenticated bodies on %s", async path => {
+    const response = await request(path, { padding: "a".repeat(256 * 1024) });
+    expect(response.status).toBe(413); expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+  it("fails malformed JSON and null token claims without leaking errors", async () => {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/licenses/activate", { method: "POST", body: "{" }), env);
+    expect(response.status).toBe(400);
+    await expect(verifyActivationToken(env, "bnVsbA.bnVsbA.YQ")).rejects.toMatchObject({ code: "INVALID_ACTIVATION_TOKEN" });
+    expect((await request("/webhooks/constructor", {})).status).toBe(404);
+  });
   it("requires admin authorization",async()=>{expect((await worker.fetch(new Request("https://example.test/admin/api/dashboard"),env)).status).toBe(401);expect((await worker.fetch(new Request("https://example.test/admin/api/dashboard",{headers:{Authorization:"Bearer test-admin-token"}}),env)).status).toBe(200);});
 });

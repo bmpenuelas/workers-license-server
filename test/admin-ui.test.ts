@@ -43,6 +43,14 @@ describe("admin UI", () => {
     expect(adminHtml).not.toContain("License control");
   });
 
+  it("has no executable inline event handlers or persisted administrator token", () => {
+    expect(adminHtml).not.toMatch(/\son(?:click|submit|change|input)=/);
+    expect(adminHtml).not.toContain("sessionStorage");
+    expect(adminHtml).not.toContain("eval(");
+    expect(adminHtml).toContain('data-action="login"');
+    expect(adminHtml).toContain("Object.hasOwn(actions,b.dataset.action)");
+  });
+
   it("emits syntactically valid inline JavaScript", () => {
     const { start, end, source } = inlineScript();
     expect(start).toBeGreaterThan("<script>".length - 1);
@@ -56,7 +64,8 @@ describe("admin UI", () => {
     page.login({ preventDefault: () => undefined });
     await flushPromises();
 
-    expect(page.session.get("token")).toBe("admin-token");
+    expect(page.session.has("token")).toBe(false);
+    expect(page.elements.token!.value).toBe("");
     expect(page.requests).toHaveLength(7);
     expect(page.requests.every((request) => request.authorization === "Bearer admin-token")).toBe(true);
     expect(page.elements.login!.classList.has("hidden")).toBe(true);

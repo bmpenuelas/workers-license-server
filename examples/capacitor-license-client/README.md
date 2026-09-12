@@ -1,13 +1,13 @@
 # Capacitor license client
 
-Copy `src/index.ts` into your Capacitor app. It uses no server-side secret: configure only the public SPKI signing key, issuer, audience, product slug, and HTTPS server URL.
+Copy `src/index.ts` into your Capacitor app. It uses no server-side secret: configure only the public SPKI signing key, issuer, audience, product slug and immutable product UUID, and HTTPS server URL.
 
 Provide a `SecureStore` backed by a maintained native secure-storage plugin (Keychain on iOS and Android Keystore on Android). **Do not implement it with `@capacitor/preferences`, `localStorage`, or IndexedDB**: those are not secure stores. The client intentionally has no default store so an insecure fallback cannot happen accidentally.
 
 ```ts
 const client = new LicenseClient({
   serverUrl: "https://licenses.example.com",
-  product: "my-app",
+  product: "my-app", productId: "<product UUID from the admin catalog>",
   issuer: "https://licenses.example.com",
   audience: "my-app-clients",
   publicKeySpkiBase64: "<LICENSE_SIGNING_PUBLIC_KEY_SPKI only>",

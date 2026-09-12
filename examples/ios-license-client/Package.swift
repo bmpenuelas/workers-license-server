@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "WorkersLicenseClient",
-    platforms: [.iOS(.v13)],
+    platforms: [.iOS(.v15), .macOS(.v12)],
     products: [.library(name: "WorkersLicenseClient", targets: ["WorkersLicenseClient"])],
     targets: [
         .target(name: "WorkersLicenseClient"),

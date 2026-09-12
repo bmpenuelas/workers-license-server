@@ -36,6 +36,18 @@ describe("admin API", () => {
     expect((await request("/admin/api/licenses/not-an-id/unknown-action", "POST")).status).toBe(404);
   });
 
+  it("blocks cross-site admin access, requires Bearer syntax, and protects the page", async () => {
+    expect((await request("/admin/api/products", "GET", undefined, adminToken)).status).toBe(401);
+    const cross = await worker.fetch(new Request("https://example.test/admin/api/products", { headers: { Authorization: `Bearer ${adminToken}`, Origin: "https://attacker.test" } }), env);
+    expect(cross.status).toBe(403);
+    const page = await worker.fetch(new Request("https://example.test/admin"), env);
+    expect(page.headers.get("Content-Security-Policy")).toContain("script-src-attr 'none'");
+    expect(page.headers.get("Content-Security-Policy")).not.toContain("unsafe-inline");
+    expect(page.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(page.headers.get("Cache-Control")).toBe("no-store");
+    expect(await page.text()).toContain('<script nonce="');
+  });
+
   it("creates, lists, edits, and safely clears optional catalog limits", async () => {
     const { productId, planId } = await createCatalog();
     const products = await (await request("/admin/api/products")).json<{ results: { id: string; slug: string; status: string }[] }>();

@@ -157,7 +157,7 @@ On PowerShell use `Invoke-WebRequest http://localhost:8787/health` if `curl` is 
    metadata[license_plan_ref]=price_TEST
    ```
 
-   For a subscription, also set the same values in `subscription_data[metadata]`; Stripe copies subscription metadata to later invoice events. Subscribe/forward `checkout.session.completed`, `invoice.paid`, and `charge.refunded`. See [Stripe's metadata guidance](https://docs.stripe.com/metadata/use-cases).
+   For a subscription, also set the same values in `subscription_data[metadata]`; Stripe copies subscription metadata to later invoice events. Subscribe/forward `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `charge.refunded`, and `charge.dispute.created`. See [Stripe's metadata guidance](https://docs.stripe.com/metadata/use-cases).
 
 5. Open the Checkout Session URL and complete it with Stripe's documented test payment method. Stripe forwards the signed event to the Worker, which creates a transaction and license. Confirm it:
 
@@ -167,7 +167,7 @@ On PowerShell use `Invoke-WebRequest http://localhost:8787/health` if `curl` is 
 
 ### 6. PayPal sandbox purchase (development)
 
-1. Start a public tunnel in a second terminal because PayPal cannot call `localhost` directly. For example, after installing `cloudflared`, run `cloudflared tunnel --url http://localhost:8787` and copy its temporary HTTPS URL. In the PayPal Developer Dashboard, create a **Sandbox** REST app. Copy its client ID and secret; create a sandbox webhook for `https://YOUR-TUNNEL/webhooks/paypal`, select `PAYMENT.CAPTURE.COMPLETED`, `BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED`, and `PAYMENT.CAPTURE.REFUNDED`, then copy the webhook ID.
+1. Start a public tunnel in a second terminal because PayPal cannot call `localhost` directly. For example, after installing `cloudflared`, run `cloudflared tunnel --url http://localhost:8787` and copy its temporary HTTPS URL. In the PayPal Developer Dashboard, create a **Sandbox** REST app. Copy its client ID and secret; create a sandbox webhook for `https://YOUR-TUNNEL/webhooks/paypal`, select `PAYMENT.CAPTURE.COMPLETED`, `BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED`, `PAYMENT.CAPTURE.REFUNDED`, and `PAYMENT.CAPTURE.REVERSED`, then copy the webhook ID.
 2. Put the values in `.dev.vars.development` as `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, and `PAYPAL_MODE=sandbox`. Use `npm run dev:secrets:paypal` only when also testing against a deployed development Worker.
 3. Map the PayPal product/plan references to internal UUIDs:
 
@@ -278,7 +278,7 @@ The Worker deliberately keeps its own D1-backed limit of 20 activation or valida
 3. Map each provider price to its plan:
 
 ```sh
-npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_live_123 --plan-ref=price_live_123 --product-id=PRODUCT_UUID --plan-id=PLAN_UUID
+npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_live_123 --plan-ref=price_live_123 --product-id=PRODUCT_UUID --plan-id=PLAN_UUID --minimum-amount=1000 --currency=EUR
 ```
 
 4. Configure the exact webhook address `https://admin.yourdomain.com/webhooks/PROVIDER` at the provider.
@@ -287,12 +287,12 @@ npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_live_123 -
 ### 6. Stripe live configuration and purchase check
 
 1. In Stripe **live mode**, create a Product and Price. Record its `prod_...` and `price_...` values. Do not use test-mode identifiers or a `whsec_` secret from the Stripe CLI.
-2. In Stripe Workbench/Dashboard, create the HTTPS endpoint `https://YOUR-DOMAIN/webhooks/stripe`; select `checkout.session.completed`, `invoice.paid`, and `charge.refunded`; copy the endpoint's live `whsec_...` value.
+2. In Stripe Workbench/Dashboard, create the HTTPS endpoint `https://YOUR-DOMAIN/webhooks/stripe`; select `checkout.session.completed`, `invoice.paid`, `charge.refunded`, and `charge.dispute.created`; copy the endpoint's live `whsec_...` value.
 3. Enter/upload only that value to the production Worker:
 
    ```sh
    npm run prod:secrets:stripe
-   npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_LIVE --plan-ref=price_LIVE --product-id=PRODUCT_UUID --plan-id=PLAN_UUID
+   npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_LIVE --plan-ref=price_LIVE --product-id=PRODUCT_UUID --plan-id=PLAN_UUID --minimum-amount=1000 --currency=EUR
    ```
 
 4. In the production storefront, create Checkout Sessions using the mapped references in `metadata[license_product_ref]` and `metadata[license_plan_ref]`. Subscription sessions must also put them in `subscription_data[metadata]` for future `invoice.paid` renewal events.
@@ -304,12 +304,12 @@ npm run prod:provider:mapping -- --provider=stripe --product-ref=prod_live_123 -
 
 ### 7. PayPal live configuration and purchase check
 
-1. In the PayPal Developer Dashboard, create a **live** REST app and live webhook at `https://YOUR-DOMAIN/webhooks/paypal`. Subscribe to `PAYMENT.CAPTURE.COMPLETED`, `BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED`, and `PAYMENT.CAPTURE.REFUNDED`; record the client ID, client secret, and webhook ID.
+1. In the PayPal Developer Dashboard, create a **live** REST app and live webhook at `https://YOUR-DOMAIN/webhooks/paypal`. Subscribe to `PAYMENT.CAPTURE.COMPLETED`, `BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED`, `PAYMENT.CAPTURE.REFUNDED`, and `PAYMENT.CAPTURE.REVERSED`; record the client ID, client secret, and webhook ID.
 2. Set `PAYPAL_MODE=live` with the other three values through the secure production prompt:
 
    ```sh
    npm run prod:secrets:paypal
-   npm run prod:provider:mapping -- --provider=paypal --product-ref=PAYPAL_LIVE_PRODUCT_ID --plan-ref=PAYPAL_LIVE_PLAN_ID --product-id=PRODUCT_UUID --plan-id=PLAN_UUID
+   npm run prod:provider:mapping -- --provider=paypal --product-ref=PAYPAL_LIVE_PRODUCT_ID --plan-ref=PAYPAL_LIVE_PLAN_ID --product-id=PRODUCT_UUID --plan-id=PLAN_UUID --minimum-amount=1000 --currency=EUR
    ```
 
 3. Your production Order/Subscription creation code must set `custom_id=PAYPAL_LIVE_PRODUCT_ID|PAYPAL_LIVE_PLAN_ID`; this lets the Worker select the correct internal product/plan without trusting a browser callback.
@@ -346,8 +346,8 @@ This repository intentionally stores only a keyed hash of a license key, so a le
 | Stripe          | `STRIPE_WEBHOOK_SECRET`                                                                           | `/webhooks/stripe`     | Checkout/payment and subscription payment success with product/price metadata |
 | PayPal          | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, `PAYPAL_MODE` (`sandbox`/`live`) | `/webhooks/paypal`     | Completed capture/sale and subscription payment                               |
 | Mollie classic  | `MOLLIE_API_KEY`                                                                                  | `/webhooks/mollie`     | Paid payment notification; Worker fetches payment before issuing              |
-| Mollie Next-gen | `MOLLIE_WEBHOOK_SECRET`                                                                           | `/webhooks/mollie`     | Signed paid payment events                                                    |
-| Adyen           | `ADYEN_HMAC_KEY`                                                                                  | `/webhooks/adyen`      | Successful authorisation and recurring payment                                |
+| Mollie Next-gen | `MOLLIE_WEBHOOK_SECRET`                                                                           | `/webhooks/mollie`     | Verified envelopes only; use classic callbacks for payments                                                    |
+| Adyen           | `ADYEN_HMAC_KEY`                                                                                  | `/webhooks/adyen`      | Successful CAPTURE; configure manual/delayed capture notifications                                |
 | GoCardless      | `GOCARDLESS_ACCESS_TOKEN`, `GOCARDLESS_WEBHOOK_SECRET`                                            | `/webhooks/gocardless` | Confirmed and recurring payment events                                        |
 
 For every provider: (1) create a test account/application, (2) add only that provider's dashboard-issued fields to the matching named file, (3) run the matching `dev:secrets:PROVIDER` command, (4) map a test price, (5) trigger a test event, and (6) inspect transactions/licenses. Use production commands and live credentials only after the sandbox flow passes. Official webhook references: [Stripe](https://docs.stripe.com/webhooks), [PayPal](https://developer.paypal.com/api/webhooks/v1/verify-webhook-signature-post/), [Mollie](https://docs.mollie.com/reference/webhooks), [Adyen](https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures), [GoCardless](https://developer.gocardless.com/getting-started/webhooks/).
@@ -373,4 +373,4 @@ The project can run on Cloudflare's free Workers and D1 tiers for small traffic,
 - Require Cloudflare Access for `/admin*` and keep bearer authentication enabled.
 - Register exact HTTPS webhook URLs and test provider retries/idempotency.
 - Plan signing-key rotation around the maximum offline-token window.
-- Review refunds, chargebacks, and subscription renewal policy before automatic fulfillment: this implementation records these events but does not silently revoke a previously issued license.
+- Review refunds, chargebacks, and subscription renewal policy before automatic fulfillment: supported refund/reversal events now conservatively revoke the linked license; subscription renewal and reversal-recovery policies still require storefront integration.

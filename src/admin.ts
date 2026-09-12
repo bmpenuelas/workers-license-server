@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { generateLicenseKey, keyedHash, timingSafeEqual } from "./crypto";
 import { ApiError } from "./errors";
-import { audit, id, now, redactCustomer } from "./repository";
+import { allowAttempt, audit, id, now, redactCustomer } from "./repository";
 import type { Env } from "./types";
 
 type Bindings = { Bindings: Env };
@@ -13,16 +13,23 @@ const json = <T extends z.ZodType>(schema: T, value: unknown): z.infer<T> => {
 };
 
 async function requireAdmin(c: { req: { header(name: string): string | undefined }; env: Env }) {
-  const bearer = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
-  if (!bearer || !(await timingSafeEqual(bearer, c.env.ADMIN_API_TOKEN))) throw new ApiError("UNAUTHORIZED", 401);
+  const bearer = c.req.header("Authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (!c.env.ADMIN_API_TOKEN || !bearer || bearer.length > 1024 || !(await timingSafeEqual(bearer, c.env.ADMIN_API_TOKEN))) throw new ApiError("UNAUTHORIZED", 401);
 }
 
 const productSchema = z.object({ slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/), name: z.string().min(1).max(120), status: z.enum(["active", "archived"]).default("active") });
-const planSchema = z.object({ productId: z.string().uuid(), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/), name: z.string().min(1).max(120), durationDays: z.number().int().positive().nullable().default(null), activationLimit: z.number().int().positive().nullable().default(null), offlineGraceDays: z.number().int().min(0).max(365).default(30), revalidationDays: z.number().int().min(0).max(365).default(14), status: z.enum(["active", "archived"]).default("active"), entitlementCodes: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,63}$/)).default([]) });
+const planSchema = z.object({ productId: z.string().uuid(), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/), name: z.string().min(1).max(120), durationDays: z.number().int().positive().max(36500).nullable().default(null), activationLimit: z.number().int().positive().nullable().default(null), offlineGraceDays: z.number().int().min(0).max(365).default(30), revalidationDays: z.number().int().min(0).max(365).default(14), status: z.enum(["active", "archived"]).default("active"), entitlementCodes: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,63}$/)).max(16).transform((codes) => [...new Set(codes)]).default([]) });
 const licenseSchema = z.object({ productId: z.string().uuid(), planId: z.string().uuid(), email: z.string().email().optional(), metadata: z.record(z.string(), z.unknown()).default({}) });
 
 export const admin = new Hono<Bindings>();
-admin.use("*", async (c, next) => { await requireAdmin(c); await next(); });
+admin.use("*", async (c, next) => {
+  // Admin browser requests are same-origin. This restriction deliberately does
+  // not apply to native/cross-origin licensing clients or bearer-auth CLI calls.
+  const origin = c.req.header("Origin");
+  if ((origin && origin !== new URL(c.req.url).origin) || c.req.header("Sec-Fetch-Site") === "cross-site") throw new ApiError("UNAUTHORIZED", 403);
+  await allowAttempt(c.env, c.req.raw, "admin", 120);
+  await requireAdmin(c); await next();
+});
 
 admin.get("/dashboard", async (c) => {
   const [licenses, activeLicenses, activeDevices, customers] = await Promise.all([
@@ -67,7 +74,7 @@ admin.patch("/plans/:id", async (c) => {
 
 admin.get("/licenses", async (c) => { const q = c.req.query("q")?.slice(0, 100) ?? ""; return c.json(await c.env.DB.prepare("SELECT l.id, l.key_prefix, l.status, l.issued_at, l.expires_at, p.name AS plan_name, pr.name AS product_name, cu.email FROM licenses l JOIN plans p ON p.id=l.plan_id JOIN products pr ON pr.id=l.product_id LEFT JOIN customers cu ON cu.id=l.customer_id WHERE l.key_prefix LIKE ? OR cu.email LIKE ? ORDER BY l.created_at DESC LIMIT 100").bind(`%${q}%`, `%${q}%`).all()); });
 admin.post("/licenses", async (c) => {
-  const input = json(licenseSchema, await c.req.json()); const plan = await c.env.DB.prepare("SELECT * FROM plans WHERE id=? AND product_id=? AND status='active'").bind(input.planId, input.productId).first<{ duration_days: number | null }>(); if (!plan) throw new ApiError("INVALID_REQUEST", 400, "Plan does not belong to an active product.");
+  const input = json(licenseSchema, await c.req.json()); const plan = await c.env.DB.prepare("SELECT p.* FROM plans p JOIN products pr ON pr.id=p.product_id WHERE p.id=? AND p.product_id=? AND p.status='active' AND pr.status='active'").bind(input.planId, input.productId).first<{ duration_days: number | null }>(); if (!plan) throw new ApiError("INVALID_REQUEST", 400, "Plan does not belong to an active product.");
   const timestamp = now(); let customerId: string | null = null;
   if (input.email) { const existing = await c.env.DB.prepare("SELECT id FROM customers WHERE email=?").bind(input.email.toLowerCase()).first<{ id: string }>(); customerId = existing?.id ?? id(); if (!existing) await c.env.DB.prepare("INSERT INTO customers (id,email,created_at,updated_at) VALUES (?,?,?,?)").bind(customerId, input.email.toLowerCase(), timestamp, timestamp).run(); }
   const key = generateLicenseKey(); const licenseId = id(); const expiresAt = plan.duration_days ? new Date(Date.now() + plan.duration_days * 86_400_000).toISOString() : null;

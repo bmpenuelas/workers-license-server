@@ -15,11 +15,11 @@ final class LicenseClientTests: XCTestCase {
         let key = Curve25519.Signing.PrivateKey(); let client = LicenseClient(configuration: try config(key), store: MemoryStore(), transport: StubTransport(data: Data()))
         XCTAssertThrowsError(try client.verify(token: signedToken(key, deviceId: "other-device"), expectedDeviceId: "this-device"))
     }
-    private func config(_ key: Curve25519.Signing.PrivateKey) throws -> LicenseConfiguration { try LicenseConfiguration(serverURL: URL(string: "https://licenses.example.test")!, product: "example", issuer: "https://licenses.example.test", audience: "example-clients", publicKeySPKIBase64: spki(for: key.publicKey).base64EncodedString()) }
+    private func config(_ key: Curve25519.Signing.PrivateKey) throws -> LicenseConfiguration { try LicenseConfiguration(serverURL: URL(string: "https://licenses.example.test")!, product: "example", productId: "product-uuid", issuer: "https://licenses.example.test", audience: "example-clients", publicKeySPKIBase64: spki(for: key.publicKey).base64EncodedString()) }
     private func spki(for key: Curve25519.Signing.PublicKey) -> Data { Data([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]) + key.rawRepresentation }
     private func signedToken(_ key: Curve25519.Signing.PrivateKey, deviceId: String) throws -> String {
         func part(_ value: String) -> String { Data(value.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
-        let header = part("{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"default\"}"); let payload = part("{\"version\":1,\"iss\":\"https://licenses.example.test\",\"aud\":\"example-clients\",\"licenseId\":\"license\",\"productId\":\"example\",\"planId\":\"pro\",\"activationId\":\"activation\",\"deviceId\":\"\(deviceId)\",\"issuedAt\":\"2026-01-01T00:00:00Z\",\"expiresAt\":null,\"offlineValidUntil\":\"2030-01-01T00:00:00Z\",\"entitlements\":[\"pro\"]}")
+        let header = part("{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"default\"}"); let payload = part("{\"version\":1,\"iss\":\"https://licenses.example.test\",\"aud\":\"example-clients\",\"licenseId\":\"license\",\"productId\":\"product-uuid\",\"planId\":\"pro\",\"activationId\":\"activation\",\"deviceId\":\"\(deviceId)\",\"issuedAt\":\"2026-01-01T00:00:00.123Z\",\"expiresAt\":null,\"offlineValidUntil\":\"2030-01-01T00:00:00Z\",\"entitlements\":[\"pro\"]}")
         let input = "\(header).\(payload)"; return "\(input).\(try key.signature(for: Data(input.utf8)).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: ""))"
     }
 }

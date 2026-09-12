@@ -24,6 +24,7 @@ export default tseslint.config(
         crypto: "readonly",
         fetch: "readonly",
         URL: "readonly",
+        AbortSignal: "readonly",
       },
     },
   },

@@ -12,7 +12,10 @@ export interface SecureStore {
 
 export interface LicenseConfiguration {
   serverUrl: string;
+  /** Product slug sent to activation. */
   product: string;
+  /** Immutable product UUID pinned when verifying signed claims. */
+  productId: string;
   issuer: string;
   audience: string;
   /** Base64-encoded Ed25519 SPKI DER public key. This is safe to ship. */
@@ -80,10 +83,11 @@ function dateIsBefore(value: string, now: Date): boolean {
 
 /** Verifies the original JWT signing bytes; never re-serializes the JSON first. */
 export async function verifyToken(token: string, config: LicenseConfiguration, deviceId: string, now = new Date()): Promise<LicenseClaims> {
+  if (token.length > 10_000) throw new LicenseError("Malformed activation token.");
   const parts = token.split(".");
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) throw new LicenseError("Malformed activation token.");
   const header = parseJson<{ alg?: string; typ?: string; kid?: string }>(base64UrlToBytes(parts[0]));
-  if (header.alg !== "EdDSA" || header.typ !== "JWT" || header.kid !== "default") throw new LicenseError("Unsupported activation token.");
+  if (!header || header.alg !== "EdDSA" || header.typ !== "JWT" || header.kid !== "default") throw new LicenseError("Unsupported activation token.");
   let key: CryptoKey;
   try {
     key = await crypto.subtle.importKey("spki", cryptoBuffer(base64ToBytes(config.publicKeySpkiBase64)), { name: "Ed25519" }, false, ["verify"]);
@@ -92,7 +96,7 @@ export async function verifyToken(token: string, config: LicenseConfiguration, d
   const valid = await crypto.subtle.verify("Ed25519", key, cryptoBuffer(base64UrlToBytes(parts[2])), cryptoBuffer(signingInput));
   if (!valid) throw new LicenseError("Activation token signature is invalid.");
   const claims = parseJson<LicenseClaims>(base64UrlToBytes(parts[1]));
-  if (claims.version !== 1 || claims.iss !== config.issuer || claims.aud !== config.audience || claims.productId !== config.product || claims.deviceId !== deviceId || !Array.isArray(claims.entitlements)) {
+  if (!claims || claims.version !== 1 || claims.iss !== config.issuer || claims.aud !== config.audience || claims.productId !== config.productId || claims.deviceId !== deviceId || !Array.isArray(claims.entitlements) || !claims.entitlements.every((value) => typeof value === "string") || ![claims.licenseId, claims.planId, claims.activationId].every((value) => typeof value === "string" && value.length > 0) || !Number.isFinite(Date.parse(claims.issuedAt)) || Date.parse(claims.issuedAt) > now.getTime() + 300_000) {
     throw new LicenseError("Activation token is not for this app installation.");
   }
   if ((claims.expiresAt !== null && !dateIsBefore(claims.expiresAt, now)) || !dateIsBefore(claims.offlineValidUntil, now)) {
@@ -102,15 +106,21 @@ export async function verifyToken(token: string, config: LicenseConfiguration, d
 }
 
 export class LicenseClient {
+  private pendingDeviceId: Promise<string> | undefined;
   constructor(
     private readonly configuration: LicenseConfiguration,
     private readonly store: SecureStore,
     private readonly request: FetchLike = fetch,
   ) {
-    if (new URL(configuration.serverUrl).protocol !== "https:") throw new LicenseError("License server URL must use HTTPS.");
+    if (new URL(configuration.serverUrl).protocol !== "https:" || new URL(configuration.serverUrl).username || new URL(configuration.serverUrl).password) throw new LicenseError("License server URL must use HTTPS.");
   }
 
-  async deviceId(): Promise<string> {
+  deviceId(): Promise<string> {
+    // Collapse concurrent initialization to one persisted per-install identity.
+    return this.pendingDeviceId ??= this.loadDeviceId().catch((error) => { this.pendingDeviceId = undefined; throw error; });
+  }
+
+  private async loadDeviceId(): Promise<string> {
     const existing = await this.store.get(DEVICE_ID_KEY);
     if (existing) return existing;
     const created = crypto.randomUUID();
@@ -120,7 +130,7 @@ export class LicenseClient {
 
   async activate(licenseKey: string, details: { deviceName?: string; platform?: string; appVersion?: string } = {}): Promise<ActivationResult> {
     const deviceId = await this.deviceId();
-    const response = await this.post("/api/v1/licenses/activate", { licenseKey, product: this.configuration.product, deviceId, ...details });
+    const response = await this.post("/api/v1/licenses/activate", { ...details, licenseKey, product: this.configuration.product, deviceId });
     const token = this.tokenFrom(response);
     const claims = await verifyToken(token, this.configuration, deviceId);
     await this.store.set(TOKEN_KEY, token); // Deliberately never persist licenseKey.
@@ -160,10 +170,22 @@ export class LicenseClient {
 
   private async post(path: string, body: unknown): Promise<Record<string, unknown>> {
     let response: Response;
-    try { response = await this.request(new URL(path, this.configuration.serverUrl).toString(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new LicenseError("Could not reach the license server.", "NETWORK_ERROR"); }
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    try { response = await this.request(new URL(path, this.configuration.serverUrl).toString(), { method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(15_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new LicenseError("Could not reach the license server.", "NETWORK_ERROR"); }
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = []; let size = 0;
+    if (reader) for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      size += value.byteLength;
+      if (size > 64 * 1024) { await reader.cancel(); throw new LicenseError("License server response is too large."); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    const payload = parseJson<Record<string, unknown>>(bytes);
+    if (!payload || typeof payload !== "object") throw new LicenseError("Malformed server response.");
     if (!response.ok) {
       const error = payload.error as { code?: string; message?: string } | undefined;
+      if (["LICENSE_REVOKED", "LICENSE_SUSPENDED", "LICENSE_EXPIRED", "DEVICE_NOT_ACTIVATED", "INVALID_ACTIVATION_TOKEN"].includes(error?.code ?? "")) await this.store.remove(TOKEN_KEY);
       throw new LicenseError(error?.message ?? "License server rejected the request.", error?.code ?? "SERVER_ERROR");
     }
     return payload;

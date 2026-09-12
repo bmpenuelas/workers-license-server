@@ -1,7 +1,7 @@
 plugins { id("com.android.library"); kotlin("android") }
 
 android { namespace = "dev.workerslicense.client"; compileSdk = 35
-    defaultConfig { minSdk = 28; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { minSdk = 33; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
 }
 
 dependencies {

@@ -55,25 +55,55 @@ export async function entitlements(env: Env, planId: string): Promise<string[]> 
   return results.results.map((row) => row.code);
 }
 
-export async function allowAttempt(env: Env, request: Request, action: string): Promise<void> {
-  const ip = request.headers.get("CF-Connecting-IP") ?? "local";
-  const started = Math.floor(Date.now() / 60_000);
-  const bucket = await keyedHash(`${action}:${ip}:${started}`, env.DEVICE_HASH_HMAC_SECRET);
-  const existing = await env.DB.prepare("SELECT attempts FROM rate_limits WHERE bucket = ?").bind(bucket).first<{ attempts: number }>();
-  if (existing && existing.attempts >= 20) throw new ApiError("RATE_LIMITED", 429);
-  if (existing) {
-    await env.DB.prepare("UPDATE rate_limits SET attempts = attempts + 1 WHERE bucket = ?").bind(bucket).run();
-  } else {
-    await env.DB.prepare("INSERT INTO rate_limits (bucket, window_started_at, attempts) VALUES (?, ?, 1)").bind(bucket, started).run();
+export async function allowAttempt(env: Env, request: Request, action: "activate" | "validate" | "deactivate" | "admin" | "webhook", limit = 20): Promise<void> {
+  // Only Cloudflare's edge-set client address is trusted, never X-Forwarded-For
+  // or Origin. IPv6 /64 grouping prevents trivial per-address rotation.
+  const rawIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  let ip = rawIp;
+  if (rawIp.includes(":")) {
+    const canonical = new URL(`http://[${rawIp}]/`).hostname.slice(1, -1);
+    const [left = "", right] = canonical.split("::");
+    const head = left ? left.split(":") : [];
+    const tail = right ? right.split(":") : [];
+    const groups = right === undefined ? head : [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail];
+    ip = groups.slice(0, 4).join(":");
   }
+  await allowBucket(env, ip, action, limit, 60_000);
+}
+
+/** Bound distributed churn by a valid license, including unlimited-device plans. */
+export async function allowLicenseMutation(env: Env, licenseId: string): Promise<void> {
+  await allowBucket(env, licenseId, "license-day", 100, 86_400_000);
+}
+
+async function allowBucket(env: Env, identity: string, action: string, limit: number, period: number): Promise<void> {
+  const started = Math.floor(Date.now() / period);
+  const denied = () => new ApiError("RATE_LIMITED", 429, undefined, Math.ceil(((started + 1) * period - Date.now()) / 1000));
+  const hash = await keyedHash(`${action}:${identity}`, env.DEVICE_HASH_HMAC_SECRET);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const slot = (alphabet.indexOf(hash[0]!) << 10) | (alphabet.indexOf(hash[1]!) << 4) | (alphabet.indexOf(hash[2]!) >> 2);
+  // 65,536 slots/scope bound storage without cron jobs or per-minute inserts.
+  // Hash collisions only combine limits; they never grant extra attempts.
+  const bucket = `${action}:${slot}`;
+  const existing = await env.DB.prepare("SELECT attempts, window_started_at FROM rate_limits WHERE bucket = ?").bind(bucket).first<{ attempts: number; window_started_at: number }>();
+  if (existing?.window_started_at === started && existing.attempts >= limit) throw denied();
+  const allowed = await env.DB.prepare(`INSERT INTO rate_limits (bucket, window_started_at, attempts) VALUES (?, ?, 1)
+    ON CONFLICT(bucket) DO UPDATE SET
+      attempts = CASE WHEN window_started_at = excluded.window_started_at THEN attempts + 1 ELSE 1 END,
+      window_started_at = excluded.window_started_at
+    WHERE window_started_at != excluded.window_started_at OR attempts < ?
+    RETURNING attempts`).bind(bucket, started, limit).first();
+  if (!allowed) throw denied();
 }
 
 export async function redactCustomer(env: Env, customerId: string): Promise<void> {
   const timestamp = now();
-  await env.DB.prepare(
+  await env.DB.batch([env.DB.prepare(
     "UPDATE customers SET email = NULL, display_name = NULL, anonymized_at = ?, updated_at = ? WHERE id = ?",
   )
-    .bind(timestamp, timestamp, customerId)
-    .run();
+    .bind(timestamp, timestamp, customerId),
+    env.DB.prepare("UPDATE transactions SET raw_metadata='{}' WHERE customer_id=?").bind(customerId),
+    env.DB.prepare("UPDATE licenses SET metadata='{}' WHERE customer_id=?").bind(customerId),
+  ]);
   await audit(env, "customer_anonymized", "admin", {}, undefined, undefined);
 }

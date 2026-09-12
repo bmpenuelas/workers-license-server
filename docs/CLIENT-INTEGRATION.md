@@ -33,3 +33,11 @@ The normal deactivate call requires the signed activation token and matching dev
 ## Copyable mobile clients
 
 Working, tested integration examples are included for [Android](../examples/android-license-client), [iOS](../examples/ios-license-client), and [Capacitor](../examples/capacitor-license-client). They use platform secure storage, do not persist the entered license key, and deliberately accept only the SPKI **public** key in client configuration. See the [examples overview](../examples/README.md) for the explicit secret boundary and test commands.
+
+## Security update (2026-09)
+
+Copyable clients now require **both** `product` (slug for activation) and `productId` (immutable UUID for signed-claim verification). Revalidation always checks server-side license/device state, including an activation generation; old tokens cannot control a device after deactivation and reactivation. Previously issued tokens without a generation are accepted only as generation 1.
+
+Offline-expired but authentic tokens may be sent to `/validate` to reconnect. This does not grant offline access: the server re-checks the current database state before issuing a replacement. Server revocation cannot retroactively invalidate an already-issued offline token on a disconnected or modified client. Choose a short grace period if fast revocation is important, and validate protected server-side features on a trusted server.
+
+See [the security audit](SECURITY-AUDIT.md) for rate limits, payment prerequisites, rollout instructions, and residual risks.

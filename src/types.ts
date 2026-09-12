@@ -40,6 +40,7 @@ export interface ActivationTokenPayload {
   productId: string;
   planId: string;
   activationId: string;
+  activationVersion?: number | undefined;
   deviceId: string;
   issuedAt: string;
   expiresAt: string | null;

@@ -27,7 +27,10 @@ for (const key of required) {
     throw new Error(`Unsafe or invalid --${key} value.`);
 }
 const id = crypto.randomUUID();
-const sql = `INSERT INTO provider_mappings (id, provider, external_product_ref, external_plan_ref, product_id, plan_id, created_at) VALUES ('${id}', '${args.provider}', '${args["product-ref"]}', '${args["plan-ref"]}', '${args["product-id"]}', '${args["plan-id"]}', '${new Date().toISOString()}');`;
+const minimum = args["minimum-amount"];
+const currency = args.currency;
+if ((minimum || currency || environment === "production") && (!/^[1-9]\d{0,11}$/.test(minimum ?? "") || !/^[A-Z]{3}$/.test(currency ?? ""))) throw new Error("Provide --minimum-amount=<positive minor units> and --currency=<uppercase ISO currency> (required in production).");
+const sql = `INSERT INTO provider_mappings (id, provider, external_product_ref, external_plan_ref, product_id, plan_id, minimum_amount, currency, created_at) VALUES ('${id}', '${args.provider}', '${args["product-ref"]}', '${args["plan-ref"]}', '${args["product-id"]}', '${args["plan-id"]}', ${minimum ?? "NULL"}, ${currency ? `'${currency}'` : "NULL"}, '${new Date().toISOString()}');`;
 const mode = environment === "production" ? "--remote" : "--local";
 const database = `workers-license-server-${environment}`;
 const result = runWrangler(

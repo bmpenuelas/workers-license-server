@@ -43,6 +43,7 @@ async function value(name, fallback, required = true) {
   return (await rl.question(`${name}: `)).trim();
 }
 function save(next) {
+  delete next.licenseKey; // Never retain the activation key in the diagnostic state file.
   writeFileSync(stateFile, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 }
 async function post(url, path, body, admin = false) {
@@ -50,6 +51,8 @@ async function post(url, path, body, admin = false) {
   if (admin) headers.Authorization = `Bearer ${entries.ADMIN_API_TOKEN ?? ""}`;
   const response = await fetch(new URL(path, url), {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     headers,
     body: JSON.stringify(body),
   });
@@ -61,7 +64,7 @@ async function post(url, path, body, admin = false) {
 try {
   const defaultUrl = environment === "development" ? "http://localhost:8787" : state.serverUrl;
   const serverUrl = await value("url", defaultUrl);
-  if (environment === "production" && !serverUrl.startsWith("https://"))
+  if (new URL(serverUrl).username || new URL(serverUrl).password || (new URL(serverUrl).protocol !== "https:" && !(environment === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(serverUrl).hostname))))
     throw new Error("Production requires an explicit HTTPS --url=https://YOUR-DOMAIN.");
   const deviceId = await value("device-id", state.deviceId ?? crypto.randomUUID());
   if (action === "issue-activate") {
