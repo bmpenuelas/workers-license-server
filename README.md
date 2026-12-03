@@ -59,7 +59,7 @@ See [client integration](docs/CLIENT-INTEGRATION.md) for the app-side activation
 | Database mode in standard commands | local D1 simulator                   | remote Cloudflare D1                |
 | Payment credentials                | sandbox/test                         | live                                |
 
-Both private files are ignored by Git and are generated with different admin tokens, HMAC secrets, and Ed25519 key pairs. **Never copy values between them.** Wrangler treats `.dev.vars.<environment>` as a complete file rather than an overlay, so every core secret belongs in each matching file. `.dev.vars.production` is only a private provisioning/recovery source (and optional local smoke-test file); deployed production secrets must still be set with Wrangler.
+Both private files are ignored by Git and are generated with different admin tokens, HMAC secrets, and Ed25519 key pairs. The editable source of each is `.gitignored/environments/<environment>.json5` (also ignored); `npm run dev:env:generate` / `npm run prod:env:generate` write the `.dev.vars.<environment>` file from it, so change a value there and regenerate rather than editing the generated file. Existing values are never replaced. **Never copy values between them.** Wrangler treats `.dev.vars.<environment>` as a complete file rather than an overlay, so every core secret belongs in each matching file. `.dev.vars.production` is only a private provisioning/recovery source (and optional local smoke-test file); deployed production secrets must still be set with Wrangler.
 
 `wrangler.jsonc` has both named environments. Keep their worker names, D1 names, and database IDs distinct.
 
@@ -83,6 +83,8 @@ Both private files are ignored by Git and are generated with different admin tok
 | Activate/revalidate/deactivate as a client       | `npm run dev:client:*`          | `npm run prod:client:*`                                     |
 
 Provider groups use the same form: `npm run dev:secrets:stripe`, `npm run prod:secrets:paypal`, and so on. Secure-prompt scripts are safest: Wrangler asks for each value but does not print it. `push` scripts read only the named local file and do not print the values.
+
+Migrations, the local seed, type generation, deployment, the production export and the `push` scripts run through reusable-dev-scripts (`rds`), configured in `reusable-dev-scripts.config.mjs`. The `npm run` names above are unchanged. Production commands pass `--allow-production` in their script and first run `node scripts/check-d1-config.mjs production`, which refuses a production D1 `database_id` placeholder. `npm run <env>:preflight` also runs `rds env check`, which validates the private values (real core secrets, a matching signing key pair, a valid `PAYPAL_MODE`). `scripts/secrets-rules.mjs` makes a `push` script upload only from that environment's own `.dev.vars.<environment>` file. `npm run prod:backup` writes a new `backup.production.<timestamp>.sql` each time; these files are ignored by Git and contain production data. `npx rds <command> --help` lists every option.
 
 <br/>
 
@@ -108,7 +110,7 @@ On Windows PowerShell installations that block `npm.ps1`, use `npm.cmd run dev:s
 npm run dev:setup
 ```
 
-The wizard creates `.dev.vars.development`, refuses to overwrite it, automatically generates `ADMIN_API_TOKEN`, two HMAC secrets, and an Ed25519 signing pair, then asks which provider groups you intend to configure. It leaves provider-issued values blank; those must come from each provider dashboard. If you generated the wrong file, remove only that ignored file yourself and rerun the wizard—never reuse it for production.
+The wizard creates `.gitignored/environments/development.json5` and `.dev.vars.development` (running it again keeps every existing value), automatically generates `ADMIN_API_TOKEN`, two HMAC secrets, and an Ed25519 signing pair, then asks which provider groups you intend to configure. It leaves provider-issued values blank; those must come from each provider dashboard. Fill the provider values in the `.json5` file and run `npm run dev:env:generate`. If you generated the wrong files, remove only those ignored files yourself and rerun the wizard—never reuse them for production.
 
 ### 3. Create and migrate development D1
 
@@ -142,7 +144,7 @@ On PowerShell use `Invoke-WebRequest http://localhost:8787/health` if `curl` is 
    stripe listen --forward-to http://localhost:8787/webhooks/stripe
    ```
 
-   Copy the printed `whsec_...` signing secret into `STRIPE_WEBHOOK_SECRET` in `.dev.vars.development`. This is enough for local `wrangler dev`; `npm run dev:secrets:stripe` additionally uploads it to the remote development Worker if you use one.
+   Copy the printed `whsec_...` signing secret into `STRIPE_WEBHOOK_SECRET` in `.gitignored/environments/development.json5`, then run `npm run dev:env:generate`. This is enough for local `wrangler dev`; `npm run dev:secrets:stripe` additionally uploads it to the remote development Worker if you use one.
 
 3. In `/admin`, create a development product/plan (or use the seeded `demo-app` product and select a plan). Copy the internal product and plan UUIDs. Map Stripe's Product and Price:
 
@@ -168,7 +170,7 @@ On PowerShell use `Invoke-WebRequest http://localhost:8787/health` if `curl` is 
 ### 6. PayPal sandbox purchase (development)
 
 1. Start a public tunnel in a second terminal because PayPal cannot call `localhost` directly. For example, after installing `cloudflared`, run `cloudflared tunnel --url http://localhost:8787` and copy its temporary HTTPS URL. In the PayPal Developer Dashboard, create a **Sandbox** REST app. Copy its client ID and secret; create a sandbox webhook for `https://YOUR-TUNNEL/webhooks/paypal`, select `PAYMENT.CAPTURE.COMPLETED`, `BILLING.SUBSCRIPTION.PAYMENT.SUCCEEDED`, `PAYMENT.CAPTURE.REFUNDED`, and `PAYMENT.CAPTURE.REVERSED`, then copy the webhook ID.
-2. Put the values in `.dev.vars.development` as `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, and `PAYPAL_MODE=sandbox`. Use `npm run dev:secrets:paypal` only when also testing against a deployed development Worker.
+2. Put the values in `.gitignored/environments/development.json5` (then `npm run dev:env:generate`) as `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, and `PAYPAL_MODE=sandbox`. Use `npm run dev:secrets:paypal` only when also testing against a deployed development Worker.
 3. Map the PayPal product/plan references to internal UUIDs:
 
    ```sh
@@ -214,7 +216,7 @@ Complete development first. Production must use a new database, new private file
 npm run prod:setup
 ```
 
-This creates `.dev.vars.production` and never reads development values. Store it only in the team's approved secret manager as a restricted recovery/provisioning source. The public signing key can be distributed to clients after deployment; the private key never may.
+This creates `.gitignored/environments/production.json5` and `.dev.vars.production` and never reads development values. Store it only in the team's approved secret manager as a restricted recovery/provisioning source. The public signing key can be distributed to clients after deployment; the private key never may.
 
 ### 2. Create production D1 and deploy schema
 

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { runWrangler } from "./wrangler-command.mjs";
+import { runSteps } from "reusable-dev-scripts";
 
 const environment = process.argv[2];
 if (!["development", "production"].includes(environment)) {
@@ -17,8 +17,8 @@ if (!current.includes(placeholder)) {
 }
 
 console.log(`Creating remote D1 database ${database}. Wrangler may ask you to log in.`);
-const created = runWrangler(["d1", "create", database], { stdio: "inherit" });
-if (created.status !== 0) process.exit(created.status ?? 1);
+const created = await runSteps([["exec", "--", "wrangler", "d1", "create", database]]);
+if (created !== 0) process.exit(created);
 
 const rl = createInterface({ input, output });
 const id = (await rl.question(`Paste the database_id printed above for ${database}: `)).trim();

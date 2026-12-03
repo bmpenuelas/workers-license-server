@@ -6,6 +6,8 @@ node_modules/
 .obsidian
 coverage/
 dist/
+.rds/
+.gitignored/
 
 .env.*
 backup*.sql

@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { runSteps } from "reusable-dev-scripts";
+import { secretGroups } from "./secret-groups.mjs";
 
 const environment = process.argv[2];
 if (!["development", "production"].includes(environment)) {
@@ -10,15 +11,13 @@ if (!["development", "production"].includes(environment)) {
 
 const noun = environment === "development" ? "dev" : "prod";
 console.log(`\n${environment.toUpperCase()} setup wizard`);
-console.log(`This creates only .dev.vars.${environment}; it never changes the other environment.`);
-const initialized = spawnSync(
-  process.execPath,
-  ["scripts/initialize-local-secrets.mjs", environment],
-  { stdio: "inherit" },
+console.log(
+  `This creates only .gitignored/environments/${environment}.json5 and .dev.vars.${environment}; it never changes the other environment or a value that already exists.`,
 );
-if (initialized.status !== 0) process.exit(initialized.status ?? 1);
+const generated = await runSteps([["env", "generate", "--env", environment]]);
+if (generated !== 0) process.exit(generated);
 
-const choices = ["stripe", "paypal", "mollie", "mollie-nextgen", "adyen", "gocardless"];
+const choices = Object.keys(secretGroups).filter((group) => group !== "core");
 const rl = createInterface({ input, output });
 const raw = (
   await rl.question(
@@ -44,8 +43,12 @@ console.log(`  npm run ${noun}:db:migrate`);
 if (environment === "development") console.log("  npm run dev:db:seed");
 console.log(`  npm run ${noun}:secrets:push-core`);
 for (const provider of providers.filter((provider) => choices.includes(provider))) {
-  console.log(`  1) Fill that provider's blank values in .dev.vars.${environment}`);
-  console.log(`  2) node scripts/push-local-secrets.mjs ${environment} ${provider}`);
+  console.log(
+    `  1) Fill that provider's blank values in .gitignored/environments/${environment}.json5, then npm run ${noun}:env:generate`,
+  );
+  console.log(
+    `  2) npm exec -- rds cloudflare push-secrets --target api --group ${provider} --env ${environment}${environment === "production" ? " --allow-production" : ""}`,
+  );
 }
 console.log(
   `Then run npm run ${noun}:preflight. See the ${environment} section of README.md for the exact provider dashboard steps.`,

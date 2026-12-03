@@ -1,4 +1,4 @@
-import { runWrangler } from "./wrangler-command.mjs";
+import { runSteps } from "reusable-dev-scripts";
 
 const [environment, ...rawArguments] = process.argv.slice(2);
 if (!["development", "production"].includes(environment)) {
@@ -33,8 +33,6 @@ if ((minimum || currency || environment === "production") && (!/^[1-9]\d{0,11}$/
 const sql = `INSERT INTO provider_mappings (id, provider, external_product_ref, external_plan_ref, product_id, plan_id, minimum_amount, currency, created_at) VALUES ('${id}', '${args.provider}', '${args["product-ref"]}', '${args["plan-ref"]}', '${args["product-id"]}', '${args["plan-id"]}', ${minimum ?? "NULL"}, ${currency ? `'${currency}'` : "NULL"}, '${new Date().toISOString()}');`;
 const mode = environment === "production" ? "--remote" : "--local";
 const database = `workers-license-server-${environment}`;
-const result = runWrangler(
-  ["d1", "execute", database, mode, "--env", environment, "--command", sql],
-  { stdio: "inherit" },
-);
-process.exit(result.status ?? 1);
+process.exitCode = await runSteps([
+  ["exec", "--", "wrangler", "d1", "execute", database, mode, "--env", environment, "--command", sql],
+]);
